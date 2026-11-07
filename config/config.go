@@ -50,10 +50,10 @@ func Load() (config RaveConfig, err error) {
 
 	confData, err := os.ReadFile(confFile)
 	if errors.Is(err, os.ErrNotExist) {
-		return config, fmt.Errorf("couldn't find config file at '%s'. error: %w", confFile, err)
+		return config, fmt.Errorf("couldn't find config file at '%s'. %w", confFile, err)
 	}
 	if err != nil {
-		return config, fmt.Errorf("could not read the '%s' config file. error: %w", confFile, err)
+		return config, fmt.Errorf("could not read the '%s' config file. %w", confFile, err)
 	}
 
 	var cfg fileConfig
@@ -61,23 +61,30 @@ func Load() (config RaveConfig, err error) {
 	decoder := json.NewDecoder(bytes.NewReader(confData))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&cfg); err != nil {
-		return config, fmt.Errorf("invalid config file '%s'. error: %w", confFile, err)
+		return config, fmt.Errorf("invalid config file '%s'. %w", confFile, err)
 	}
 
 	config, err = cfg.toRaveConfig()
 	if err != nil {
-		return config, fmt.Errorf("couldn't parse config. error: %w", err)
+		return config, fmt.Errorf("couldn't parse config. %w", err)
 	}
 
 	return config, nil
 }
 
 // converts a fileConfig to a RaveConfig type
-func (cfg *fileConfig) toRaveConfig() (config RaveConfig, e error) {
+func (cfg *fileConfig) toRaveConfig() (RaveConfig, error) {
+
+	var config RaveConfig
+	var errs []error
 
 	ignoreList := make(map[string]struct{})
 	for _, extension := range cfg.Tidy.IgnoreList {
-		extension = normalizeExtension(extension)
+		extension, err := normalizeExtension(extension)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("extension '%s' %w", extension, err))
+			continue
+		}
 		ignoreList[extension] = struct{}{}
 	}
 
@@ -86,19 +93,31 @@ func (cfg *fileConfig) toRaveConfig() (config RaveConfig, e error) {
 
 		err := checkCategoryName(category)
 		if err != nil {
-			return config, fmt.Errorf("category name '%s' %w", category, err)
+			errs = append(errs, fmt.Errorf("category name '%s' %w", category, err))
+			// not continuing to catch possible extension errors of extensions under the category
 		}
 
 		for _, extension := range extensionList {
-			extension = normalizeExtension(extension)
+			extension, err = normalizeExtension(extension)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("extension '%s' %w", extension, err))
+				continue
+			}
 			if _, isIgnored := ignoreList[extension]; isIgnored {
 				continue
 			}
-			if prevoius, exists := categories[extension]; exists && prevoius != category {
-				return config, fmt.Errorf("extension '%s' is listed under both '%s' and '%s'", extension, prevoius, category)
+			if previous, exists := categories[extension]; exists && previous != category {
+				errs = append(errs, fmt.Errorf("extension '%s' is listed under both '%s' and '%s'",
+					extension, min(previous, category), max(previous, category)))
+				continue
 			}
 			categories[extension] = category
 		}
+	}
+
+	// is null if errs is empty(no errors happened)
+	if err := errors.Join(errs...); err != nil {
+		return config, err
 	}
 
 	tidy := TidyConfig{
@@ -113,16 +132,31 @@ func (cfg *fileConfig) toRaveConfig() (config RaveConfig, e error) {
 	return config, nil
 }
 
-// turns the ext to lowercase
-// adds a `.` prefix if ext doesn't start with one
-func normalizeExtension(extension string) (ext string) {
+// normalizes the extension, returns the extension and the error if invalid
+func normalizeExtension(extension string) (ext string, err error) {
 	ext = strings.ToLower(strings.TrimSpace(extension))
 
-	if ext != "" && !strings.HasPrefix(ext, ".") {
-		ext = fmt.Sprintf(".%s", ext)
+	if ext == "." {
+		return ext, errors.New(`is not valid, use "" for files without an extension`)
 	}
 
-	return ext
+	if err = checkCharacters(ext); err != nil {
+		return ext, err
+	}
+
+	if ext != "" && strings.Contains(ext[1:], ".") {
+		return ext, errors.New("has more than one dot, only the last part is needed")
+	}
+
+	if extension != "" && strings.TrimSpace(extension) == "" {
+		return extension, errors.New(`is blank, use "" for files without an extension`)
+	}
+
+	if ext != "" && !strings.HasPrefix(ext, ".") {
+		ext = "." + ext
+	}
+
+	return ext, nil
 }
 
 // checks if the category name is a valid directory name
@@ -133,24 +167,30 @@ func checkCategoryName(name string) error {
 	case !utf8.ValidString(name):
 		return errors.New("is not valid UTF-8")
 	case len(name) > 255:
-		return errors.New("is longer than 255 characters")
+		return errors.New("is longer than 255 bytes")
 	case name != strings.TrimSpace(name):
 		return errors.New("has leading or trailing whitespace")
 	case strings.HasSuffix(name, "."):
 		return errors.New("can't end with a dot")
 	}
 
-	// ai code
+	if err := checkCharacters(name); err != nil {
+		return err
+	}
+
+	if isReservedName(name) {
+		return errors.New("is a reserved device name on Windows")
+	}
+
+	return nil
+}
+
+func checkCharacters(name string) error {
 	for _, r := range name {
 		if r < 0x20 || r == 0x7f || strings.ContainsRune(`\/:*?"<>|`, r) {
 			return fmt.Errorf("can't contain the character %q", r)
 		}
 	}
-
-	if isReservedName(name) {
-		return errors.New("is a reserved device name on Windows.")
-	}
-
 	return nil
 }
 

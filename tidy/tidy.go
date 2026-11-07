@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"text/tabwriter"
 )
 
 func counter() func(add uint) uint {
@@ -102,6 +103,8 @@ func Tidy(args []string) {
 
 	ignored, unknownSkipped, errSkipped, moved := counter(), counter(), counter(), counter()
 
+	table := tabwriter.NewWriter(os.Stdout, 0, 4, 6, ' ', 0)
+
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
@@ -146,12 +149,21 @@ func Tidy(args []string) {
 				moved(1)
 			}
 		} else {
-			fmt.Printf("'%s'\t-->\t'%s'\n\n", source, destination)
+			relative, err := filepath.Rel(directory, destination)
+			if err != nil {
+				relative = destination
+			}
+			fmt.Fprintf(table, "%s\t-->\t%s\n", fileName, relative)
 			moved(1)
 		}
 
 	}
 
+	table.Flush()
+
+	fmt.Println()
+
+	fmt.Println("Summary:")
 	if isDry {
 		fmt.Printf("%d files will be moved.\n", moved(0))
 		fmt.Printf("%d files will be ignored.\n", ignored(0))
@@ -159,7 +171,7 @@ func Tidy(args []string) {
 		fmt.Printf("%d files might have errors.\n", errSkipped(0))
 	} else {
 		fmt.Printf("moved %d files.\n", moved(0))
-		fmt.Printf("skipped %d ignored files.\n", ignored(0))
+		fmt.Printf("ignored %d files.\n", ignored(0))
 		fmt.Printf("skipped %d unknown files.\n", unknownSkipped(0))
 		fmt.Printf("encountered errors for %d files.\n", errSkipped(0))
 	}

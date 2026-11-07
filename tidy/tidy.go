@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"text/tabwriter"
+
+	"github.com/DevBehnam/rave/config"
 )
 
 func counter() func(add uint) uint {
@@ -72,7 +74,12 @@ func getNewFilePath(dir, name string) (newFilePath string, err error) {
 	}
 }
 
-func Tidy(args []string) {
+func Tidy(cfg config.TidyConfig, args []string) {
+	if len(cfg.Categories) < 1 {
+		fmt.Println("your config doesn't map any file extension to any category.")
+		return
+	}
+
 	fs := flag.NewFlagSet("tidy", flag.ExitOnError)
 
 	var isDry bool
@@ -113,12 +120,12 @@ func Tidy(args []string) {
 		fileName := entry.Name()
 		fileExtension := strings.ToLower(filepath.Ext(fileName))
 
-		if _, ok := ignoreList[fileExtension]; ok {
+		if _, ok := cfg.IgnoreList[fileExtension]; ok {
 			ignored(1)
 			continue
 		}
 
-		category, ok := categories[fileExtension]
+		category, ok := cfg.Categories[fileExtension]
 		if !ok {
 			unknownSkipped(1)
 			continue

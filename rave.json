@@ -1,0 +1,103 @@
+{
+    "tidy": {
+        "categories": {
+            "Pictures": [
+                ".png",
+                ".jpg",
+                ".jpeg",
+                ".gif",
+                ".bmp",
+                ".webp",
+                ".svg",
+                ".tif",
+                ".tiff",
+                ".ico",
+                ".heic",
+                ".heif",
+                ".avif",
+                ".psd",
+                ".dng",
+                ".cr2",
+                ".nef",
+                ".arw"
+            ],
+            "Documents": [
+                ".pdf",
+                ".doc",
+                ".docx",
+                ".odt",
+                ".rtf",
+                ".txt",
+                ".md",
+                ".tex",
+                ".xls",
+                ".xlsx",
+                ".ods",
+                ".csv",
+                ".ppt",
+                ".pptx",
+                ".odp",
+                ".epub",
+                ".mobi"
+            ],
+            "Music": [
+                ".mp3",
+                ".flac",
+                ".wav",
+                ".aac",
+                ".ogg",
+                ".opus",
+                ".m4a",
+                ".wma",
+                ".aiff",
+                ".mid"
+            ],
+            "Videos": [
+                ".mp4",
+                ".mkv",
+                ".avi",
+                ".mov",
+                ".wmv",
+                ".flv",
+                ".webm",
+                ".m4v",
+                ".mpg",
+                ".mpeg",
+                ".3gp"
+            ],
+            "Programs": [
+                ".exe",
+                ".msi",
+                ".msix",
+                ".appx",
+                ".apk",
+                ".dmg",
+                ".deb",
+                ".rpm"
+            ],
+            "Archives": [
+                ".zip",
+                ".7z",
+                ".rar",
+                ".tar",
+                ".gz",
+                ".tgz",
+                ".bz2",
+                ".xz",
+                ".cab",
+                ".iso"
+            ]
+        },
+        "ignore": [
+            "",
+            ".tmp",
+            ".temp",
+            ".part",
+            ".partial",
+            ".crdownload",
+            ".opdownload",
+            ".download",
+            ".!ut"
+        ]
+    }
+}

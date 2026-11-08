@@ -2,14 +2,21 @@ package config
 
 import (
 	"bytes"
+	_ "embed"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode/utf8"
 )
+
+//go:embed default.json
+var defaultConfig []byte
 
 const configFileName = "rave.json"
 
@@ -39,28 +46,70 @@ type fileConfig struct {
 	Tidy fileTidy `json:"tidy"`
 }
 
+func Run(args []string) error {
+	var create bool
+	var replace bool
+	var open bool
+	var reveal bool
+
+	fs := flag.NewFlagSet("config", flag.ExitOnError)
+
+	fs.BoolVar(&create, "create", false, "create the app config file.")
+	fs.BoolVar(&replace, "replace", false, "replace the existing config file with the default.")
+	fs.BoolVar(&open, "open", false, "open the config file.")
+	fs.BoolVar(&reveal, "reveal", false, "reveal the config file in file explorer.")
+
+	fs.Parse(args)
+
+	if !(create || replace || open || reveal) {
+		fs.Usage()
+		return nil
+	}
+
+	confPath, err := getConfigFilePath()
+	if err != nil {
+		return fmt.Errorf("problem getting the config path: %w", err)
+	}
+
+	if create || replace {
+		err := createConfig(confPath, replace)
+		if err != nil {
+			return fmt.Errorf("couldn't create the config '%s'. %w", confPath, err)
+		}
+	}
+	if reveal {
+		err := revealConfig(confPath)
+		if err != nil {
+			return fmt.Errorf("couldn't reveal the config '%s'. %w", confPath, err)
+		}
+	}
+	if open {
+		err := openConfig(confPath)
+		if err != nil {
+			return fmt.Errorf("couldn't open the config '%s'. %w", confPath, err)
+		}
+	}
+
+	return nil
+}
+
 // reads the app config file and returns it parsed
 func Load() (config RaveConfig, err error) {
-	homeDir, err := os.UserHomeDir()
+	confFile, err := getConfigFilePath()
 	if err != nil {
 		return config, err
 	}
 
-	confFile := filepath.Join(homeDir, ".config", configFileName)
-
 	confData, err := os.ReadFile(confFile)
 	if errors.Is(err, os.ErrNotExist) {
-		return config, fmt.Errorf("couldn't find config file at '%s'. %w", confFile, err)
+		return config, fmt.Errorf("couldn't find config file at '%s': %w\nuse `rave config -create` to create the default config", confFile, err)
 	}
 	if err != nil {
 		return config, fmt.Errorf("could not read the '%s' config file. %w", confFile, err)
 	}
 
-	var cfg fileConfig
-
-	decoder := json.NewDecoder(bytes.NewReader(confData))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&cfg); err != nil {
+	cfg, err := parse(confData)
+	if err != nil {
 		return config, fmt.Errorf("invalid config file '%s'. %w", confFile, err)
 	}
 
@@ -70,6 +119,31 @@ func Load() (config RaveConfig, err error) {
 	}
 
 	return config, nil
+}
+
+// get the path of the config file
+func getConfigFilePath() (string, error) {
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+
+	return filepath.Join(homeDir, ".config", configFileName), nil
+}
+
+// parse the json data
+func parse(data []byte) (fileConfig, error) {
+	var cfg fileConfig
+
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	err := decoder.Decode(&cfg)
+
+	if err != nil {
+		return cfg, fmt.Errorf("invalid json: %w", err)
+	}
+
+	return cfg, nil
 }
 
 // converts a fileConfig to a RaveConfig type
@@ -210,4 +284,85 @@ func isReservedName(name string) bool {
 		return base[3] >= '1' && base[3] <= '9'
 	}
 	return false
+}
+
+// creates the default config file
+func createConfig(path string, replace bool) error {
+	cfg, err := parse(defaultConfig)
+	if err != nil {
+		return fmt.Errorf("something is wrong with the default config: %w", err)
+	}
+
+	if _, err := cfg.toRaveConfig(); err != nil {
+		return fmt.Errorf("couldn't parse default config: %w", err)
+	}
+
+	// make sure the .conf dir exists
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("couldn't create the config directory: %w", err)
+	}
+
+	// write only, create, error if exists
+	flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
+	if replace {
+		// write only, create
+		flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	}
+
+	file, err := os.OpenFile(path, flags, 0o644)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("'%s' config file already exists. use -replace to override", path)
+		}
+
+		return err
+	}
+
+	_, err = file.Write(defaultConfig)
+
+	if cerr := file.Close(); cerr != nil {
+		err = errors.Join(err, cerr)
+	}
+
+	return err
+}
+
+// reveals the config file in file explorer
+func revealConfig(path string) error {
+	if _, err := os.Stat(path); err != nil {
+		return fmt.Errorf("config file not found: %w", err)
+	}
+
+	var cmd *exec.Cmd
+
+	switch runtime.GOOS {
+	case "windows":
+		cmd = exec.Command("explorer.exe", "/select,", path)
+	case "darwin":
+		cmd = exec.Command("open", "-R", path)
+	default:
+		cmd = exec.Command("xdg-open", filepath.Dir(path))
+	}
+
+	return cmd.Start()
+}
+
+// opens the config file in os
+func openConfig(path string) error {
+	if _, err := os.Stat(path); err != nil {
+		return fmt.Errorf("config file not found: %w", err)
+	}
+
+	var cmd *exec.Cmd
+
+	switch runtime.GOOS {
+	case "windows":
+		cmd = exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", path)
+	case "darwin":
+		cmd = exec.Command("open", path)
+	default:
+		cmd = exec.Command("xdg-open", path)
+	}
+
+	return cmd.Start()
 }

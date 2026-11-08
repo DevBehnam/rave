@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/DevBehnam/rave/config"
 	"github.com/DevBehnam/rave/tidy"
@@ -15,16 +16,25 @@ func main() {
 		return
 	}
 
+	command := strings.ToLower(os.Args[1])
+
+	if command == "config" {
+		if err := config.Run(os.Args[2:]); err != nil {
+			fmt.Println(err)
+		}
+		return
+	}
+
 	conf, err := config.Load()
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
 
-	switch os.Args[1] {
+	switch command {
 	case "tidy":
 		tidy.Tidy(conf.Tidy, os.Args[2:])
 	default:
-		fmt.Println("command not found:", os.Args[1])
+		fmt.Println("command not found:", command)
 	}
 }

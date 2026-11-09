@@ -210,6 +210,10 @@ func (cfg *fileConfig) toRaveConfig() (RaveConfig, error) {
 func normalizeExtension(extension string) (ext string, err error) {
 	ext = strings.ToLower(strings.TrimSpace(extension))
 
+	if ext != "" && !strings.HasPrefix(ext, ".") {
+		ext = "." + ext
+	}
+
 	if ext == "." {
 		return ext, errors.New(`is not valid, use "" for files without an extension`)
 	}
@@ -226,26 +230,22 @@ func normalizeExtension(extension string) (ext string, err error) {
 		return extension, errors.New(`is blank, use "" for files without an extension`)
 	}
 
-	if ext != "" && !strings.HasPrefix(ext, ".") {
-		ext = "." + ext
-	}
-
 	return ext, nil
 }
 
 // checks if the category name is a valid directory name
 func checkCategoryName(name string) error {
 	switch {
-	case name == "" || name == "." || name == "..":
-		return errors.New("can't be empty, '.' or '..'")
+	case name == "" || strings.Trim(name, ".") == "":
+		return errors.New("can't be empty, or contain '.' only")
+	case strings.HasSuffix(name, "."):
+		return errors.New("can't end with a dot")
 	case !utf8.ValidString(name):
 		return errors.New("is not valid UTF-8")
 	case len(name) > 255:
 		return errors.New("is longer than 255 bytes")
 	case name != strings.TrimSpace(name):
 		return errors.New("has leading or trailing whitespace")
-	case strings.HasSuffix(name, "."):
-		return errors.New("can't end with a dot")
 	}
 
 	if err := checkCharacters(name); err != nil {

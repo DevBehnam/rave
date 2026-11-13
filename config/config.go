@@ -237,7 +237,7 @@ func normalizeExtension(extension string) (ext string, err error) {
 func checkCategoryName(name string) error {
 	switch {
 	case name == "" || strings.Trim(name, ".") == "":
-		return errors.New("can't be empty, or contain '.' only")
+		return errors.New("can't be empty, or contain dot only")
 	case strings.HasSuffix(name, "."):
 		return errors.New("can't end with a dot")
 	case !utf8.ValidString(name):

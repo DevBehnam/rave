@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -18,13 +19,35 @@ func TestDefaultConfigIsValid(t *testing.T) {
 	}
 }
 
+func TestParseRejectsUnknownKeys(t *testing.T) {
+	_, err := parse([]byte(`{"tidy": {"catagories": {}}}`))
+	if err == nil {
+		t.Error("expected an error for the misspelled key, got none")
+	}
+}
+
+func TestParseRejectsInvalidJSON(t *testing.T) {
+	_, err := parse([]byte(`{"tidy": `))
+	if err == nil {
+		t.Error("expected an error for invalid JSON, got none")
+	}
+}
+
 func TestToRaveConfig(t *testing.T) {
 	cases := []struct {
-		name    string
-		input   fileConfig
-		want    RaveConfig
-		wantErr bool
+		name       string
+		input      fileConfig
+		want       RaveConfig
+		wantErr    bool
+		errContain string
 	}{
+		{
+			name:       "accepts empty config",
+			input:      fileConfig{},
+			want:       RaveConfig{},
+			wantErr:    false,
+			errContain: "",
+		},
 		{
 			name: "accepts valid config",
 
@@ -53,7 +76,8 @@ func TestToRaveConfig(t *testing.T) {
 				},
 			},
 
-			wantErr: false,
+			wantErr:    false,
+			errContain: "",
 		},
 
 		{
@@ -67,8 +91,9 @@ func TestToRaveConfig(t *testing.T) {
 					},
 				},
 			},
-			want:    RaveConfig{},
-			wantErr: true,
+			want:       RaveConfig{},
+			wantErr:    true,
+			errContain: ".rar",
 		},
 
 		{
@@ -80,8 +105,9 @@ func TestToRaveConfig(t *testing.T) {
 					},
 				},
 			},
-			want:    RaveConfig{},
-			wantErr: true,
+			want:       RaveConfig{},
+			wantErr:    true,
+			errContain: "Program?",
 		},
 
 		{
@@ -93,8 +119,21 @@ func TestToRaveConfig(t *testing.T) {
 					},
 				},
 			},
-			want:    RaveConfig{},
-			wantErr: true,
+			want:       RaveConfig{},
+			wantErr:    true,
+			errContain: ".some:thing",
+		},
+
+		{
+			name: "rejects invalid extension",
+			input: fileConfig{
+				fileTidy{
+					IgnoreList: []string{".some:thing"},
+				},
+			},
+			want:       RaveConfig{},
+			wantErr:    true,
+			errContain: ".some:thing",
 		},
 	}
 
@@ -103,16 +142,20 @@ func TestToRaveConfig(t *testing.T) {
 
 		if err == nil && tc.wantErr {
 			// no error, wanted error
-			t.Errorf("expected error on toRaveConfig(%v) = %v, got none", tc.input, res)
+			t.Errorf("%s: expected error on toRaveConfig(%v) = %v, got none", tc.name, tc.input, res)
 		} else if err == nil &&
 			!(maps.Equal(res.Tidy.Categories, tc.want.Tidy.Categories) && maps.Equal(res.Tidy.IgnoreList, tc.want.Tidy.IgnoreList)) {
 			// no error, didn't want one, but result different
-			t.Errorf("toRaveConfig(%q) = %q, want %q", tc.input, res, tc.want)
+			t.Errorf("%s: toRaveConfig(%+v) = %+v, want %+v", tc.name, tc.input, res, tc.want)
 		}
 
 		if err != nil && !tc.wantErr {
 			// got error, didn't want one
-			t.Errorf("toRaveConfig(%q) error: %v", tc.input, err)
+			t.Errorf("%s: toRaveConfig(%+v) error: %v", tc.name, tc.input, err)
+		}
+
+		if err != nil && !strings.Contains(err.Error(), tc.errContain) {
+			t.Errorf("%s: error %q doesn't mention %q", tc.name, err, tc.errContain)
 		}
 	}
 
@@ -146,15 +189,15 @@ func TestNormalizeExtension(t *testing.T) {
 
 		if err == nil && tc.wantErr {
 			// no error, wanted error
-			t.Errorf("expected error on normalizeExtension(%q) = %q, got none", tc.input, res)
+			t.Errorf("%s: expected error on normalizeExtension(%q) = %q, got none", tc.name, tc.input, res)
 		} else if err == nil && res != tc.want {
 			// no error, didn't want one, but result different
-			t.Errorf("normalizeExtension(%q) = %q, want %q", tc.input, res, tc.want)
+			t.Errorf("%s: normalizeExtension(%q) = %q, want %q", tc.name, tc.input, res, tc.want)
 		}
 
 		if err != nil && !tc.wantErr {
 			// got error, didn't want one
-			t.Errorf("normalizeExtension(%q) error: %v", tc.input, err)
+			t.Errorf("%s: normalizeExtension(%q) error: %v", tc.name, tc.input, err)
 		}
 	}
 }
@@ -163,21 +206,28 @@ func TestCheckCategoryName(t *testing.T) {
 	cases := []struct {
 		name    string
 		input   string
-		want    string
 		wantErr bool
 	}{
-		{"rejects empty", "", "", true},
-		{"rejects dot", ".", "", true},
-		{"rejects dots", "..", "", true},
-		{"rejects dots", "...", "", true},
-		{"rejects trailing dot", "something.", "", true},
-		{"rejects leading whitespace", "\tsomething", "", true},
-		{"rejects trailing whitespace", "something\t", "", true},
-		{"rejects forbidden characters", ".some:thing", "", true},
-		{"rejects forbidden characters", ".something/else", "", true},
-		{"rejects windows reserved name", "NUL", "", true},
-		{"rejects windows reserved name", "COM1", "", true},
-		{"rejects windows reserved name", "aux", "", true},
+		{"accepts valid input", "Pictures", false},
+		{"accepts valid input", "My Music", false},
+		{"accepts valid input", "New Folder 2", false},
+		{"accepts valid non ascii", "résumé", false},
+		{"accepts max", strings.Repeat("a", 255), false},
+		{"rejects more than max", strings.Repeat("a", 256), true},
+		{"rejects empty", "", true},
+		{"rejects dot", ".", true},
+		{"rejects dots", "..", true},
+		{"rejects dots", "...", true},
+		{"rejects trailing dot", "something.", true},
+		{"rejects leading whitespace", "\tsomething", true},
+		{"rejects trailing whitespace", "something\t", true},
+		{"rejects invalid UTF-8", ".some\xffthing", true},
+		{"rejects windows reserved name", "NUL", true},
+		{"rejects windows reserved name", "COM1", true},
+		{"rejects windows reserved name", "aux", true},
+		{"accept this name", "console", false},
+		{"accept this name", "auxiliary", false},
+		{"accept this name", "com10", false},
 	}
 
 	for _, tc := range cases {
@@ -185,16 +235,35 @@ func TestCheckCategoryName(t *testing.T) {
 
 		if err == nil && tc.wantErr {
 			// no error, wanted error
-			t.Errorf("expected error on checkCategoryName(%q), got none", tc.input)
+			t.Errorf("%s: expected error on checkCategoryName(%q), got none", tc.name, tc.input)
 		}
 		if err != nil && !tc.wantErr {
 			// got error, didn't want one
-			t.Errorf("unexpected error on checkCategoryName(%q): %v", tc.input, err)
+			t.Errorf("%s: unexpected error on checkCategoryName(%q): %v", tc.name, tc.input, err)
 		}
 	}
 }
 
-func TestCreateConfig(t *testing.T) {
+func TestCheckCategoryNameForbiddenCharacters(t *testing.T) {
+	for _, c := range `\/:*?"<>|` {
+		name := "a" + string(c) + "b"
+		if err := checkCategoryName(name); err == nil {
+			t.Errorf("checkCategoryName(%q) accepted the character %q", name, c)
+		}
+	}
+}
+
+func TestCreateConfigCreatesParent(t *testing.T) {
+	temp := t.TempDir()
+	tempFile := filepath.Join(temp, "sub-dir", configFileName)
+
+	err := createConfig(tempFile, false)
+	if err != nil {
+		t.Error(err)
+	}
+}
+
+func TestCreateConfigCreateCommand(t *testing.T) {
 	temp := t.TempDir()
 	tempFile := filepath.Join(temp, configFileName)
 
@@ -209,12 +278,31 @@ func TestCreateConfig(t *testing.T) {
 		t.Errorf("expected error when attempting to create config with file existing and without replace flag.")
 	}
 
-	os.Remove(tempFile)
-	trash := bytes.Clone(defaultConfig)
-	trash = append(trash, defaultConfig...)
-	os.WriteFile(tempFile, trash, 0o644)
+	readFile, err := os.ReadFile(tempFile)
 
-	createConfig(tempFile, true)
+	if err != nil {
+		t.Fatalf("couldn't read the config file %q. %v", tempFile, err)
+	}
+
+	if !bytes.Equal(readFile, defaultConfig) {
+		t.Errorf("the read file is not the same as the default config")
+	}
+}
+
+func TestCreateConfigReplaceCommand(t *testing.T) {
+	temp := t.TempDir()
+	tempFile := filepath.Join(temp, configFileName)
+
+	trash := bytes.Repeat([]byte("xX"), len(defaultConfig)*2)
+	err := os.WriteFile(tempFile, trash, 0o644)
+	if err != nil {
+		t.Fatalf("couldn't write to config. %v", err)
+	}
+
+	err = createConfig(tempFile, true)
+	if err != nil {
+		t.Fatalf("couldn't replace the default config. %v", err)
+	}
 
 	readFile, err := os.ReadFile(tempFile)
 

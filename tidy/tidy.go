@@ -12,12 +12,187 @@ import (
 	"github.com/DevBehnam/rave/config"
 )
 
-func counter() func(add uint) uint {
-	var total uint = 0
-	return func(add uint) uint {
-		total += add
-		return total
+type decision byte
+
+const (
+	move decision = iota
+	ignore
+	unknown
+)
+
+type FileMove struct {
+	Source, Destination string
+}
+
+type FileError struct {
+	FileName string
+	Err      error
+}
+
+type Result struct {
+	Moves   []FileMove
+	Ignored uint
+	Unknown uint
+	Errors  []FileError
+}
+
+func Run(cfg config.TidyConfig, args []string) {
+
+	fs := flag.NewFlagSet("tidy", flag.ExitOnError)
+
+	var isDry bool
+	var directory string
+
+	fs.BoolVar(&isDry, "dry", false, "preview the result without actually moving files.")
+	fs.StringVar(&directory, "dir", "", "the directory to tidy.")
+
+	fs.Parse(args)
+
+	if directory == "" {
+		fmt.Fprintln(os.Stderr, "missing required flag: -dir")
+		fs.Usage()
+		return
 	}
+
+	if len(cfg.Categories) < 1 {
+		fmt.Fprintln(os.Stderr, "your config doesn't map any file extension to any category.")
+		return
+	}
+
+	result, err := organize(cfg, directory, isDry)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return
+	}
+
+	if len(result.Errors) > 0 {
+
+		errTable := tabwriter.NewWriter(os.Stdout, 6, 4, 6, ' ', 0)
+
+		fmt.Fprint(errTable, "File Name\t\tError\n")
+		for _, fileError := range result.Errors {
+			fmt.Fprintf(errTable, "%s\t-->\t%v\n", fileError.FileName, fileError.Err)
+		}
+
+		fmt.Println("Errors:")
+		errTable.Flush()
+
+		fmt.Println()
+	}
+
+	if len(result.Moves) > 0 {
+
+		resTable := tabwriter.NewWriter(os.Stdout, 6, 4, 6, ' ', 0)
+
+		fmt.Fprint(resTable, "From\t\tTo\n")
+		for _, move := range result.Moves {
+			fmt.Fprintf(resTable, "%s\t-->\t%s\n", move.Source, move.Destination)
+		}
+
+		fmt.Println("Moves:")
+		resTable.Flush()
+
+		fmt.Println()
+	}
+
+	fmt.Println("Summary:")
+	if isDry {
+		fmt.Printf("%d files will be moved.\n", len(result.Moves))
+		fmt.Printf("%d files will be ignored.\n", result.Ignored)
+		fmt.Printf("%d unknown files will be ignored.\n", result.Unknown)
+		fmt.Printf("%d files might have errors.\n", len(result.Errors))
+	} else {
+		fmt.Printf("moved %d files.\n", len(result.Moves))
+		fmt.Printf("ignored %d files.\n", result.Ignored)
+		fmt.Printf("skipped %d unknown files.\n", result.Unknown)
+		fmt.Printf("encountered errors for %d files.\n", len(result.Errors))
+	}
+}
+
+// read the fies in the directory and organize them by the given config
+func organize(cfg config.TidyConfig, directory string, isDry bool) (Result, error) {
+	var result Result
+
+	info, err := os.Stat(directory)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return result, fmt.Errorf("directory %s doesn't exist", directory)
+	case err != nil:
+		return result, fmt.Errorf("can't access the directory: %w", err)
+	case !info.IsDir():
+		return result, fmt.Errorf("%s is a file, not a directory", directory)
+	}
+
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return result, fmt.Errorf("reading directory: %w", err)
+	}
+
+	var ignored, unknowns uint
+	moves := make([]FileMove, 0, len(entries))
+	errs := make([]FileError, 0, len(entries))
+
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+
+		fileName := entry.Name()
+		category, decision := decide(fileName, cfg)
+
+		if decision == ignore {
+			ignored++
+			continue
+		}
+		if decision == unknown {
+			unknowns++
+			continue
+		}
+
+		catDirectory, err := getCatDir(directory, category, isDry)
+		if err != nil {
+			errs = append(errs, FileError{FileName: fileName, Err: fmt.Errorf("preparing category folder: %w", err)})
+			continue
+		}
+
+		source := filepath.Join(directory, fileName)
+		destination, err := getNewFilePath(catDirectory, fileName)
+		if err != nil {
+			errs = append(errs, FileError{FileName: fileName, Err: fmt.Errorf("choosing destination name: %w", err)})
+			continue
+		}
+
+		if !isDry {
+			err = os.Rename(source, destination)
+			if err != nil {
+				if linkErr, ok := errors.AsType[*os.LinkError](err); ok {
+					err = linkErr.Err
+				}
+				errs = append(errs, FileError{FileName: fileName, Err: fmt.Errorf("moving file: %w", err)})
+			} else {
+				moves = append(moves, FileMove{Source: source, Destination: destination})
+			}
+		} else {
+			moves = append(moves, FileMove{Source: source, Destination: destination})
+		}
+	}
+
+	return Result{Moves: moves, Ignored: ignored, Unknown: unknowns, Errors: errs}, nil
+}
+
+// decides what should happen to a file
+func decide(fileName string, cfg config.TidyConfig) (category string, d decision) {
+	fileExtension := strings.ToLower(filepath.Ext(fileName))
+
+	if _, ok := cfg.IgnoreList[fileExtension]; ok {
+		return "", ignore
+	}
+
+	category, ok := cfg.Categories[fileExtension]
+	if !ok {
+		return "", unknown
+	}
+	return category, move
 }
 
 // creates the given category's sub-directory in the parent if not exists.
@@ -28,7 +203,7 @@ func getCatDir(parentDir, category string, isDry bool) (catPath string, e error)
 
 	if err == nil {
 		if !info.IsDir() {
-			return "", fmt.Errorf("A file exists with the same name as the `%s` category directory, can't create the directory.", category)
+			return "", fmt.Errorf("can't create folder %q: a file with that name already exists", category)
 		}
 		return dir, nil
 
@@ -36,7 +211,7 @@ func getCatDir(parentDir, category string, isDry bool) (catPath string, e error)
 		if !isDry {
 			err := os.Mkdir(dir, 0o755)
 			if err != nil {
-				return "", fmt.Errorf("could not create the '%s' directory. error:\n%w\n", dir, err)
+				return "", fmt.Errorf("could not create the '%s' directory: %w", dir, err)
 			}
 		}
 		return dir, nil
@@ -61,7 +236,14 @@ func getNewFilePath(dir, name string) (newFilePath string, err error) {
 	nameOnly := strings.TrimSuffix(name, fileExtension)
 
 	for i := 1; ; i++ {
-		newName := fmt.Sprintf("%s (%d)%s", nameOnly, i, fileExtension)
+		var newName string
+
+		if nameOnly != "" {
+			newName = fmt.Sprintf("%s (%d)%s", nameOnly, i, fileExtension)
+		} else {
+			newName = fmt.Sprintf("(%d)%s", i, fileExtension)
+		}
+
 		result := filepath.Join(dir, newName)
 
 		if _, err := os.Stat(result); err == nil {
@@ -71,115 +253,5 @@ func getNewFilePath(dir, name string) (newFilePath string, err error) {
 		} else {
 			return "", err // unexpected error
 		}
-	}
-}
-
-func Tidy(cfg config.TidyConfig, args []string) {
-	if len(cfg.Categories) < 1 {
-		fmt.Println("your config doesn't map any file extension to any category.")
-		return
-	}
-
-	fs := flag.NewFlagSet("tidy", flag.ExitOnError)
-
-	var isDry bool
-	var directory string
-
-	fs.BoolVar(&isDry, "dry", false, "preview the result without actually moving files.")
-	fs.StringVar(&directory, "dir", "", "the directory to tidy.")
-
-	fs.Parse(args)
-
-	if directory == "" {
-		fmt.Println("missing required flag: -dir")
-		fs.Usage() // prints the usage with all flags
-		return
-	}
-
-	if info, err := os.Stat(directory); err != nil || !info.IsDir() {
-		fmt.Printf("'%s' is not a valid directory.\n", directory)
-		return
-	}
-
-	entries, err := os.ReadDir(directory)
-
-	if err != nil {
-		fmt.Printf("encountered an error while reading '%s' directory. error: `%v`", directory, err)
-		return
-	}
-
-	ignored, unknownSkipped, errSkipped, moved := counter(), counter(), counter(), counter()
-
-	table := tabwriter.NewWriter(os.Stdout, 0, 4, 6, ' ', 0)
-
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-
-		fileName := entry.Name()
-		fileExtension := strings.ToLower(filepath.Ext(fileName))
-
-		if _, ok := cfg.IgnoreList[fileExtension]; ok {
-			ignored(1)
-			continue
-		}
-
-		category, ok := cfg.Categories[fileExtension]
-		if !ok {
-			unknownSkipped(1)
-			continue
-		}
-
-		catDirectory, err := getCatDir(directory, category, isDry)
-		if err != nil {
-			fmt.Printf("encountered error getting '%s' sub-directory, skipping. error:\n`%v`\n\n", category, err)
-			errSkipped(1)
-			continue
-		}
-
-		source := filepath.Join(directory, fileName)
-
-		destination, err := getNewFilePath(catDirectory, fileName)
-		if err != nil {
-			fmt.Printf("encountered error moving %s file, skipping. error:\n`%v`\n\n", source, err)
-			errSkipped(1)
-			continue
-		}
-
-		if !isDry {
-			err = os.Rename(source, destination)
-			if err != nil {
-				errSkipped(1)
-				fmt.Printf("encountered error moving '%s' to '%s', skipping. error:\n`%v`\n\n", source, destination, err)
-			} else {
-				moved(1)
-			}
-		} else {
-			relative, err := filepath.Rel(directory, destination)
-			if err != nil {
-				relative = destination
-			}
-			fmt.Fprintf(table, "%s\t-->\t%s\n", fileName, relative)
-			moved(1)
-		}
-
-	}
-
-	table.Flush()
-
-	fmt.Println()
-
-	fmt.Println("Summary:")
-	if isDry {
-		fmt.Printf("%d files will be moved.\n", moved(0))
-		fmt.Printf("%d files will be ignored.\n", ignored(0))
-		fmt.Printf("%d unknown files will be ignored.\n", unknownSkipped(0))
-		fmt.Printf("%d files might have errors.\n", errSkipped(0))
-	} else {
-		fmt.Printf("moved %d files.\n", moved(0))
-		fmt.Printf("ignored %d files.\n", ignored(0))
-		fmt.Printf("skipped %d unknown files.\n", unknownSkipped(0))
-		fmt.Printf("encountered errors for %d files.\n", errSkipped(0))
 	}
 }

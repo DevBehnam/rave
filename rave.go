@@ -33,7 +33,7 @@ func main() {
 
 	switch command {
 	case "tidy":
-		tidy.Tidy(conf.Tidy, os.Args[2:])
+		tidy.Run(conf.Tidy, os.Args[2:])
 	default:
 		fmt.Println("command not found:", command)
 	}

@@ -85,8 +85,8 @@ func Run(cfg config.TidyConfig, args []string) {
 		resTable := tabwriter.NewWriter(os.Stdout, 6, 4, 6, ' ', 0)
 
 		fmt.Fprint(resTable, "From\t\tTo\n")
-		for _, move := range result.Moves {
-			fmt.Fprintf(resTable, "%s\t-->\t%s\n", move.Source, move.Destination)
+		for _, item := range result.Moves {
+			fmt.Fprintf(resTable, "%s\t-->\t%s\n", item.Source, item.Destination)
 		}
 
 		fmt.Println("Moves:")
@@ -109,7 +109,7 @@ func Run(cfg config.TidyConfig, args []string) {
 	}
 }
 
-// read the fies in the directory and organize them by the given config
+// read the files in the directory and organize them by the given config
 func organize(cfg config.TidyConfig, directory string, isDry bool) (Result, error) {
 	var result Result
 
@@ -129,8 +129,9 @@ func organize(cfg config.TidyConfig, directory string, isDry bool) (Result, erro
 	}
 
 	var ignored, unknowns uint
-	moves := make([]FileMove, 0, len(entries))
-	errs := make([]FileError, 0, len(entries))
+	var moves []FileMove
+	var errs []FileError
+	reserved := make(map[string]struct{})
 
 	for _, entry := range entries {
 		if entry.IsDir() {
@@ -138,13 +139,13 @@ func organize(cfg config.TidyConfig, directory string, isDry bool) (Result, erro
 		}
 
 		fileName := entry.Name()
-		category, decision := decide(fileName, cfg)
+		category, dec := decide(fileName, cfg)
 
-		if decision == ignore {
+		if dec == ignore {
 			ignored++
 			continue
 		}
-		if decision == unknown {
+		if dec == unknown {
 			unknowns++
 			continue
 		}
@@ -156,11 +157,13 @@ func organize(cfg config.TidyConfig, directory string, isDry bool) (Result, erro
 		}
 
 		source := filepath.Join(directory, fileName)
-		destination, err := getNewFilePath(catDirectory, fileName)
+		destination, err := getNewFilePath(catDirectory, fileName, reserved)
 		if err != nil {
 			errs = append(errs, FileError{FileName: fileName, Err: fmt.Errorf("choosing destination name: %w", err)})
 			continue
 		}
+
+		reserved[destination] = struct{}{}
 
 		if !isDry {
 			err = os.Rename(source, destination)
@@ -211,7 +214,7 @@ func getCatDir(parentDir, category string, isDry bool) (catPath string, e error)
 		if !isDry {
 			err := os.Mkdir(dir, 0o755)
 			if err != nil {
-				return "", fmt.Errorf("could not create the '%s' directory: %w", dir, err)
+				return "", fmt.Errorf("creating category folder: %w", err)
 			}
 		}
 		return dir, nil
@@ -221,36 +224,33 @@ func getCatDir(parentDir, category string, isDry bool) (catPath string, e error)
 	}
 }
 
-// returns the given file path joined if not exist.
-// otherwise adds a number to the end of the file name
-// and returns the path to the new none-existing file name
-func getNewFilePath(dir, name string) (newFilePath string, err error) {
+// get the full path to the new none-existing file
+func getNewFilePath(dir, name string, reserved map[string]struct{}) (newFilePath string, err error) {
+	extension := filepath.Ext(name)
+	base := strings.TrimSuffix(name, extension)
 
-	fullPath := filepath.Join(dir, name)
+	for i := 0; ; i++ {
+		canditate := name
 
-	if _, err := os.Stat(fullPath); errors.Is(err, os.ErrNotExist) {
-		return fullPath, nil
-	}
-
-	fileExtension := filepath.Ext(name)
-	nameOnly := strings.TrimSuffix(name, fileExtension)
-
-	for i := 1; ; i++ {
-		var newName string
-
-		if nameOnly != "" {
-			newName = fmt.Sprintf("%s (%d)%s", nameOnly, i, fileExtension)
-		} else {
-			newName = fmt.Sprintf("(%d)%s", i, fileExtension)
+		if i > 0 {
+			if base != "" {
+				canditate = fmt.Sprintf("%s (%d)%s", base, i, extension)
+			} else {
+				canditate = fmt.Sprintf("(%d)%s", i, extension)
+			}
 		}
 
-		result := filepath.Join(dir, newName)
+		newPath := filepath.Join(dir, canditate)
 
-		if _, err := os.Stat(result); err == nil {
-			continue // file exist
-		} else if errors.Is(err, os.ErrNotExist) {
-			return result, nil // file doesn't exit (valid new name)
-		} else {
+		if _, ok := reserved[newPath]; ok {
+			continue
+		}
+
+		_, err := os.Stat(newPath)
+		if errors.Is(err, os.ErrNotExist) {
+			return newPath, nil // file doesn't exit (valid new name)
+		}
+		if err != nil {
 			return "", err // unexpected error
 		}
 	}

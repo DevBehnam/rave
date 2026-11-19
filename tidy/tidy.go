@@ -230,17 +230,17 @@ func getNewFilePath(dir, name string, reserved map[string]struct{}) (newFilePath
 	base := strings.TrimSuffix(name, extension)
 
 	for i := 0; ; i++ {
-		canditate := name
+		candidate := name
 
 		if i > 0 {
 			if base != "" {
-				canditate = fmt.Sprintf("%s (%d)%s", base, i, extension)
+				candidate = fmt.Sprintf("%s (%d)%s", base, i, extension)
 			} else {
-				canditate = fmt.Sprintf("(%d)%s", i, extension)
+				candidate = fmt.Sprintf("(%d)%s", i, extension)
 			}
 		}
 
-		newPath := filepath.Join(dir, canditate)
+		newPath := filepath.Join(dir, candidate)
 
 		if _, ok := reserved[newPath]; ok {
 			continue

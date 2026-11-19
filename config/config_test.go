@@ -20,7 +20,7 @@ func TestDefaultConfigIsValid(t *testing.T) {
 }
 
 func TestParseRejectsUnknownKeys(t *testing.T) {
-	_, err := parse([]byte(`{"tidy": {"catagories": {}}}`))
+	_, err := parse([]byte(`{"tidy": {"catagories": {}}}`)) //intentional misspell
 	if err == nil {
 		t.Error("expected an error for the misspelled key, got none")
 	}

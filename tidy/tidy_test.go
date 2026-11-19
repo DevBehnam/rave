@@ -184,7 +184,7 @@ func TestOrganizeCategoryDirectoryError(t *testing.T) {
 		t.Errorf("expected 2 errors, got (%d): %v", l, res.Errors)
 	}
 	if res.Unknown != 1 {
-		t.Errorf("expected 1 uknown file, got %d", res.Unknown)
+		t.Errorf("expected 1 unknown file, got %d", res.Unknown)
 	}
 
 	expected := []string{"Music/", "Music/music.mp3", "Pictures", "pic.jpg", "pic.png"}

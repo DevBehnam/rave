@@ -59,6 +59,10 @@ func TestToRaveConfig(t *testing.T) {
 					},
 					IgnoreList: []string{".gz"},
 				},
+				DedupeConfig{
+					IgnoreDirectories: []string{".git"},
+					IgnoreExtensions:  []string{""},
+				},
 			},
 
 			want: RaveConfig{
@@ -74,6 +78,10 @@ func TestToRaveConfig(t *testing.T) {
 						".gz": {},
 					},
 				},
+				DedupeConfig{
+					IgnoreDirectories: []string{".git"},
+					IgnoreExtensions:  []string{""},
+				},
 			},
 
 			wantErr:    false,
@@ -81,7 +89,7 @@ func TestToRaveConfig(t *testing.T) {
 		},
 
 		{
-			name: "rejects same extension in two categories",
+			name: "rejects same extension in two categories in tidy",
 			input: fileConfig{
 				fileTidy{
 					Categories: map[string][]string{
@@ -90,6 +98,7 @@ func TestToRaveConfig(t *testing.T) {
 						"Game":    {".rar"},
 					},
 				},
+				DedupeConfig{},
 			},
 			want:       RaveConfig{},
 			wantErr:    true,
@@ -97,13 +106,14 @@ func TestToRaveConfig(t *testing.T) {
 		},
 
 		{
-			name: "rejects invalid category name",
+			name: "rejects invalid category name in tidy",
 			input: fileConfig{
 				fileTidy{
 					Categories: map[string][]string{
 						"Program?": {},
 					},
 				},
+				DedupeConfig{},
 			},
 			want:       RaveConfig{},
 			wantErr:    true,
@@ -111,13 +121,14 @@ func TestToRaveConfig(t *testing.T) {
 		},
 
 		{
-			name: "rejects invalid extension",
+			name: "rejects invalid extension in tidy category",
 			input: fileConfig{
 				fileTidy{
 					Categories: map[string][]string{
 						"Program": {".some:thing"},
 					},
 				},
+				DedupeConfig{},
 			},
 			want:       RaveConfig{},
 			wantErr:    true,
@@ -125,10 +136,24 @@ func TestToRaveConfig(t *testing.T) {
 		},
 
 		{
-			name: "rejects invalid extension",
+			name: "rejects invalid extension in tidy ignore",
 			input: fileConfig{
 				fileTidy{
 					IgnoreList: []string{".some:thing"},
+				},
+				DedupeConfig{},
+			},
+			want:       RaveConfig{},
+			wantErr:    true,
+			errContain: ".some:thing",
+		},
+
+		{
+			name: "rejects invalid extension in dedupe",
+			input: fileConfig{
+				fileTidy{},
+				DedupeConfig{
+					IgnoreExtensions: []string{".some:thing"},
 				},
 			},
 			want:       RaveConfig{},

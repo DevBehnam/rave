@@ -99,5 +99,16 @@
             ".download",
             ".!ut"
         ]
+    },
+    "dedupe": {
+        "ignore_directories": [
+            ".git",
+            ".vscode",
+            ".idea"
+        ],
+        "ignore_extensions": [
+            ""
+        ],
+        "min_size": 1024
     }
 }

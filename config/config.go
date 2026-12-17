@@ -29,9 +29,16 @@ type TidyConfig struct {
 	IgnoreList map[string]struct{}
 }
 
+type DedupeConfig struct {
+	IgnoreDirectories []string `json:"ignore_directories"`
+	IgnoreExtensions  []string `json:"ignore_extensions"`
+	MinSize           int64    `json:"min_size"`
+}
+
 // rave app config file
 type RaveConfig struct {
-	Tidy TidyConfig
+	Tidy   TidyConfig
+	Dedupe DedupeConfig
 }
 
 type fileTidy struct {
@@ -43,7 +50,8 @@ type fileTidy struct {
 }
 
 type fileConfig struct {
-	Tidy fileTidy `json:"tidy"`
+	Tidy   fileTidy     `json:"tidy"`
+	Dedupe DedupeConfig `json:"dedupe"`
 }
 
 func Run(args []string) error {
@@ -74,7 +82,7 @@ func Run(args []string) error {
 	if create || replace {
 		err := createConfig(confPath, replace)
 		if err != nil {
-			return fmt.Errorf("couldn't create the config '%s'. %w", confPath, err)
+			return fmt.Errorf("couldn't create the config. %w", err)
 		}
 	}
 	if reveal {
@@ -148,7 +156,6 @@ func parse(data []byte) (fileConfig, error) {
 
 // converts a fileConfig to a RaveConfig type
 func (cfg *fileConfig) toRaveConfig() (RaveConfig, error) {
-
 	var config RaveConfig
 	var errs []error
 
@@ -164,7 +171,6 @@ func (cfg *fileConfig) toRaveConfig() (RaveConfig, error) {
 
 	categories := make(map[string]string)
 	for category, extensionList := range cfg.Tidy.Categories {
-
 		err := checkCategoryName(category)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("category name '%s' %w", category, err))
@@ -189,18 +195,31 @@ func (cfg *fileConfig) toRaveConfig() (RaveConfig, error) {
 		}
 	}
 
+	ignoreExtensions := make([]string, 0, len(cfg.Dedupe.IgnoreExtensions))
+	for _, extension := range cfg.Dedupe.IgnoreExtensions {
+		ex, err := normalizeExtension(extension)
+
+		if err != nil {
+			errs = append(errs, fmt.Errorf("extension '%s' %w", extension, err))
+			continue
+		}
+
+		ignoreExtensions = append(ignoreExtensions, ex)
+	}
+	cfg.Dedupe.IgnoreExtensions = ignoreExtensions
+
 	// is null if errs is empty(no errors happened)
 	if err := errors.Join(errs...); err != nil {
 		return config, err
 	}
 
-	tidy := TidyConfig{
-		Categories: categories,
-		IgnoreList: ignoreList,
-	}
-
 	config = RaveConfig{
-		Tidy: tidy,
+		Tidy: TidyConfig{
+			Categories: categories,
+			IgnoreList: ignoreList,
+		},
+
+		Dedupe: cfg.Dedupe,
 	}
 
 	return config, nil

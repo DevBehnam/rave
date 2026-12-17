@@ -30,9 +30,9 @@ type TidyConfig struct {
 }
 
 type DedupeConfig struct {
-	IgnoreDirectories []string `json:"ignore_directories"`
-	IgnoreExtensions  []string `json:"ignore_extensions"`
-	MinSize           int64    `json:"min_size"`
+	IgnoreDirectories map[string]struct{}
+	IgnoreExtensions  map[string]struct{}
+	MinSize           int64
 }
 
 // rave app config file
@@ -49,9 +49,15 @@ type fileTidy struct {
 	IgnoreList []string `json:"ignore"`
 }
 
+type fileDedupe struct {
+	IgnoreDirectories []string `json:"ignore_directories"`
+	IgnoreExtensions  []string `json:"ignore_extensions"`
+	MinSize           int64    `json:"min_size"`
+}
+
 type fileConfig struct {
-	Tidy   fileTidy     `json:"tidy"`
-	Dedupe DedupeConfig `json:"dedupe"`
+	Tidy   fileTidy   `json:"tidy"`
+	Dedupe fileDedupe `json:"dedupe"`
 }
 
 func Run(args []string) error {
@@ -195,7 +201,12 @@ func (cfg *fileConfig) toRaveConfig() (RaveConfig, error) {
 		}
 	}
 
-	ignoreExtensions := make([]string, 0, len(cfg.Dedupe.IgnoreExtensions))
+	ignoreDirectories := make(map[string]struct{})
+	for _, dir := range cfg.Dedupe.IgnoreDirectories {
+		ignoreDirectories[dir] = struct{}{}
+	}
+
+	ignoreExtensions := make(map[string]struct{})
 	for _, extension := range cfg.Dedupe.IgnoreExtensions {
 		ex, err := normalizeExtension(extension)
 
@@ -204,9 +215,8 @@ func (cfg *fileConfig) toRaveConfig() (RaveConfig, error) {
 			continue
 		}
 
-		ignoreExtensions = append(ignoreExtensions, ex)
+		ignoreExtensions[ex] = struct{}{}
 	}
-	cfg.Dedupe.IgnoreExtensions = ignoreExtensions
 
 	// is null if errs is empty(no errors happened)
 	if err := errors.Join(errs...); err != nil {
@@ -219,7 +229,11 @@ func (cfg *fileConfig) toRaveConfig() (RaveConfig, error) {
 			IgnoreList: ignoreList,
 		},
 
-		Dedupe: cfg.Dedupe,
+		Dedupe: DedupeConfig{
+			IgnoreDirectories: ignoreDirectories,
+			IgnoreExtensions:  ignoreExtensions,
+			MinSize:           cfg.Dedupe.MinSize,
+		},
 	}
 
 	return config, nil

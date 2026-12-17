@@ -59,7 +59,7 @@ func TestToRaveConfig(t *testing.T) {
 					},
 					IgnoreList: []string{".gz"},
 				},
-				DedupeConfig{
+				fileDedupe{
 					IgnoreDirectories: []string{".git"},
 					IgnoreExtensions:  []string{""},
 				},
@@ -79,8 +79,8 @@ func TestToRaveConfig(t *testing.T) {
 					},
 				},
 				DedupeConfig{
-					IgnoreDirectories: []string{".git"},
-					IgnoreExtensions:  []string{""},
+					IgnoreDirectories: map[string]struct{}{".git": struct{}{}},
+					IgnoreExtensions:  map[string]struct{}{"": struct{}{}},
 				},
 			},
 
@@ -98,7 +98,7 @@ func TestToRaveConfig(t *testing.T) {
 						"Game":    {".rar"},
 					},
 				},
-				DedupeConfig{},
+				fileDedupe{},
 			},
 			want:       RaveConfig{},
 			wantErr:    true,
@@ -113,7 +113,7 @@ func TestToRaveConfig(t *testing.T) {
 						"Program?": {},
 					},
 				},
-				DedupeConfig{},
+				fileDedupe{},
 			},
 			want:       RaveConfig{},
 			wantErr:    true,
@@ -128,7 +128,7 @@ func TestToRaveConfig(t *testing.T) {
 						"Program": {".some:thing"},
 					},
 				},
-				DedupeConfig{},
+				fileDedupe{},
 			},
 			want:       RaveConfig{},
 			wantErr:    true,
@@ -141,7 +141,7 @@ func TestToRaveConfig(t *testing.T) {
 				fileTidy{
 					IgnoreList: []string{".some:thing"},
 				},
-				DedupeConfig{},
+				fileDedupe{},
 			},
 			want:       RaveConfig{},
 			wantErr:    true,
@@ -152,7 +152,7 @@ func TestToRaveConfig(t *testing.T) {
 			name: "rejects invalid extension in dedupe",
 			input: fileConfig{
 				fileTidy{},
-				DedupeConfig{
+				fileDedupe{
 					IgnoreExtensions: []string{".some:thing"},
 				},
 			},

@@ -1,4 +1,4 @@
-package dedupes
+package dedupe
 
 import (
 	"bytes"
@@ -214,6 +214,84 @@ func TestHashFile(t *testing.T) {
 
 			if hash != tc.want {
 				t.Errorf("hashFile(%+v, %v): gotHash:%q, want:%q", file, tc.limit, hash, tc.want)
+			}
+		})
+	}
+}
+
+func TestFormatFileSize(t *testing.T) {
+	testCases := []struct {
+		name     string
+		fileSize int64
+		want     string
+	}{
+		{
+			name:     "zero",
+			fileSize: 0,
+			want:     "0 B",
+		},
+		{
+			name:     "bytes",
+			fileSize: 1023,
+			want:     "1023 B",
+		},
+		{
+			name:     "one kibibyte",
+			fileSize: 1 << 10,
+			want:     "1 KiB",
+		},
+		{
+			name:     "fractional kibibytes",
+			fileSize: 1536,
+			want:     "1.5 KiB",
+		},
+		{
+			name:     "two decimal places",
+			fileSize: 1280,
+			want:     "1.25 KiB",
+		},
+		{
+			name:     "one mebibyte",
+			fileSize: 1 << 20,
+			want:     "1 MiB",
+		},
+		{
+			name:     "one gibibyte",
+			fileSize: 1 << 30,
+			want:     "1 GiB",
+		},
+		{
+			name:     "one tebibyte",
+			fileSize: 1 << 40,
+			want:     "1 TiB",
+		},
+		{
+			name:     "one pebibyte",
+			fileSize: 1 << 50,
+			want:     "1 PiB",
+		},
+		{
+			name:     "one exbibyte",
+			fileSize: 1 << 60,
+			want:     "1 EiB",
+		},
+		{
+			name:     "negative bytes",
+			fileSize: -5,
+			want:     "-5 B",
+		},
+		{
+			name:     "negative kibibytes",
+			fileSize: -1536,
+			want:     "-1.5 KiB",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := formatFileSize(tc.fileSize)
+			if got != tc.want {
+				t.Errorf("normalizeSize(%d): got %q, want %q", tc.fileSize, got, tc.want)
 			}
 		})
 	}

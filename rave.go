@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/DevBehnam/rave/config"
-	"github.com/DevBehnam/rave/dedupes"
+	"github.com/DevBehnam/rave/dedupe"
 	"github.com/DevBehnam/rave/tidy"
 )
 
@@ -36,7 +36,7 @@ func main() {
 	case "tidy":
 		tidy.Run(conf.Tidy, os.Args[2:])
 	case "dedupe":
-		dedupes.Run(conf.Dedupe, os.Args[2:])
+		dedupe.Run(conf.Dedupe, os.Args[2:])
 	default:
 		fmt.Println("command not found:", command)
 	}

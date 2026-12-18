@@ -1,4 +1,4 @@
-package dedupes
+package dedupe
 
 import (
 	"crypto/sha256"
@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"charm.land/huh/v2"
 	"github.com/DevBehnam/rave/config"
 )
 
@@ -41,7 +42,63 @@ func Run(conf config.DedupeConfig, args []string) {
 		return
 	}
 
-	fmt.Printf("dedupe ran with flags: %v", args)
+	conf.MinSize = minSize
+
+	duplicates := scan(directory, conf)
+
+	if len(duplicates) < 1 {
+		fmt.Println("No duplicates found")
+		return
+	}
+
+	choose(duplicates, directory)
+}
+
+func choose(duplicates map[string][]file, root string) {
+	if len(duplicates) < 1 {
+		return
+	}
+
+	fields := make([]huh.Field, len(duplicates)+1)
+	selected := make([][]string, len(duplicates))
+	confirm := false
+
+	index := 0
+	for _, files := range duplicates {
+		options := make([]huh.Option[string], len(files))
+
+		for i, file := range files {
+			rel, err := filepath.Rel(root, file.path)
+			if err != nil {
+				rel = file.path
+			}
+
+			options[i] = huh.NewOption(filepath.ToSlash(rel), file.path)
+		}
+
+		field := huh.NewMultiSelect[string]().Options(options...).Title(fmt.Sprintf("%v each", formatFileSize(files[0].size))).Value(&selected[index]).Height(min(len(options)+1, 20))
+		fields[index] = field
+		index += 1
+	}
+
+	fields[len(fields)-1] = huh.NewConfirm().Title("Delete all the selected files?").Affirmative("Yes!").Negative("No.").Value(&confirm)
+
+	form := huh.NewForm(huh.NewGroup(fields...).Title("Select files to delete")).WithTheme(huh.ThemeFunc(huh.ThemeCatppuccin))
+
+	err := form.Run()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "unexpected error: %v", err)
+	}
+
+	if !confirm {
+		return
+	}
+
+	for _, list := range selected {
+		for _, path := range list {
+			os.Remove(path)
+		}
+	}
 }
 
 // scan returns duplicate files from directory and its subdirectories, grouped by hash.
@@ -158,4 +215,30 @@ func hashFile(f file, limit int64) (string, error) {
 	}
 
 	return fmt.Sprintf("%x", hash.Sum(nil)), nil
+}
+
+func formatFileSize(fileSize int64) string {
+	units := [...]string{"B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"}
+
+	unit := 0
+	sign := ""
+	size := float64(fileSize)
+
+	if size < 0 {
+		sign = "-"
+		size = -size
+	}
+
+	for size >= 1024 && unit < len(units)-1 {
+		size /= 1024
+		unit += 1
+	}
+
+	if unit == 0 {
+		return fmt.Sprintf("%s%.0f %s", sign, size, units[unit])
+	}
+
+	value := strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.2f", size), "0"), ".")
+
+	return fmt.Sprintf("%s%s %s", sign, value, units[unit])
 }

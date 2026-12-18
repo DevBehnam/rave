@@ -155,7 +155,7 @@ func TestWalkDirectory(t *testing.T) {
 func TestHashFileError(t *testing.T) {
 	notExists := file{path: "somewhere, I guess"}
 
-	_, err := hashFile(notExists)
+	_, err := hashFile(notExists, 0)
 
 	if err == nil {
 		t.Fatalf("hashFile(%+v) returned no error for a missing file", notExists)
@@ -167,22 +167,34 @@ func TestHashFileError(t *testing.T) {
 
 func TestHashFile(t *testing.T) {
 	testCases := []struct {
-		name string
-		tf   testFile
-		want string
+		name  string
+		tf    testFile
+		limit int64
+		want  string
 	}{
 		{
-			name: "can hash empty file",
-			tf:   testFile{fileName: "log", repeat: 0},
-			want: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+			name:  "hashes empty file",
+			tf:    testFile{fileName: "log", repeat: 0},
+			limit: 0,
+			want:  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
 		},
 		{
-			tf:   testFile{fileName: "file", character: 'A', repeat: 32},
-			want: "22a48051594c1949deed7040850c1f0f8764537f5191be56732d16a54c1d8153",
+			name:  "hashes whole file without a limit",
+			tf:    testFile{fileName: "file", character: 'A', repeat: 32},
+			limit: 0,
+			want:  "22a48051594c1949deed7040850c1f0f8764537f5191be56732d16a54c1d8153",
 		},
 		{
-			tf:   testFile{fileName: "file.md", character: 'B', repeat: 1024},
-			want: "9b6ce55f379e9771551de6939556a7e6b949814ae27c2f5cfd5dbeb378ce7c2a",
+			name:  "hashes only up to the limit",
+			tf:    testFile{fileName: "limited-file", character: 'A', repeat: 32},
+			limit: 1,
+			want:  "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd",
+		},
+		{
+			name:  "hashes larger files",
+			tf:    testFile{fileName: "file.md", character: 'B', repeat: 1048576},
+			limit: 0,
+			want:  "5ae9782017a68037004b2bf806c77d324db4d915ed3725d84eb3121b2ad16061",
 		},
 	}
 
@@ -195,13 +207,13 @@ func TestHashFile(t *testing.T) {
 
 			file := file{path: path}
 
-			hash, err := hashFile(file)
+			hash, err := hashFile(file, tc.limit)
 			if err != nil {
-				t.Errorf("hashFile(%+v) unexpected error: %v", file, err)
+				t.Errorf("hashFile(%+v, %v) unexpected error: %v", file, tc.limit, err)
 			}
 
 			if hash != tc.want {
-				t.Errorf("hashFile(%+v): gotHash:%q, want:%q", file, hash, tc.want)
+				t.Errorf("hashFile(%+v, %v): gotHash:%q, want:%q", file, tc.limit, hash, tc.want)
 			}
 		})
 	}

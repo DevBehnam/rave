@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,35 +47,29 @@ func Run(conf config.DedupeConfig, args []string) {
 // scan returns duplicate files from directory and its subdirectories, grouped by hash.
 func scan(directory string, conf config.DedupeConfig) map[string][]file {
 	filesBySize := make(map[int64][]file)
-	filesByHash := make(map[string][]file)
 
 	files, _ := walkDirectory(directory, conf)
 	for _, file := range files {
 		filesBySize[file.size] = append(filesBySize[file.size], file)
 	}
 
+	duplicates := make(map[string][]file)
+
 	for _, files := range filesBySize {
 		if len(files) < 2 {
 			continue
 		}
 
-		for _, f := range files {
-			hash, err := hashFile(f)
-			if err != nil {
-				continue
-			}
+		filesByHash := byHash(filesBySize, 16384)
 
-			filesByHash[hash] = append(filesByHash[hash], f)
+		if len(filesByHash) > 0 {
+			filesByHash = byHash(filesByHash, 0)
 		}
+
+		maps.Copy(duplicates, filesByHash)
 	}
 
-	for hash, files := range filesByHash {
-		if len(files) < 2 {
-			delete(filesByHash, hash)
-		}
-	}
-
-	return filesByHash
+	return duplicates
 }
 
 // walkDirectory returns regular files and errors found while walking the given directory.
@@ -118,17 +113,47 @@ func walkDirectory(directory string, conf config.DedupeConfig) (files []file, er
 	return files, errs
 }
 
-// hashFile returns the hash of the given file
-func hashFile(file file) (string, error) {
-	f, err := os.Open(file.path)
+// byHash returns the files grouped by hash
+func byHash[T comparable](fileGroups map[T][]file, limit int64) map[string][]file {
+	result := make(map[string][]file)
+
+	for _, files := range fileGroups {
+		if len(files) < 2 {
+			continue
+		}
+
+		for _, f := range files {
+			hash, err := hashFile(f, limit)
+			if err != nil {
+				continue
+			}
+
+			result[hash] = append(result[hash], f)
+		}
+	}
+
+	return result
+}
+
+// hashFile returns hash of the file's contents.
+// If limit > 0, it hashes at most the first limit bytes;
+// otherwise, it hashes the entire file.
+func hashFile(f file, limit int64) (string, error) {
+	fileReader, err := os.Open(f.path)
 	if err != nil {
 		return "", err
 	}
 
-	defer f.Close()
+	defer fileReader.Close()
+
+	var reader io.Reader = fileReader
+
+	if limit > 0 {
+		reader = io.LimitReader(fileReader, limit)
+	}
 
 	hash := sha256.New()
-	if _, err := io.Copy(hash, f); err != nil {
+	if _, err := io.Copy(hash, reader); err != nil {
 		return "", err
 	}
 

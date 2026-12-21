@@ -47,8 +47,29 @@ func TestScan(t *testing.T) {
 
 	createTempFiles(t, dir)
 
-	if result := scan(dir, conf); !maps.EqualFunc(result, want, equals) {
+	if result, _ := scan(dir, conf); !maps.EqualFunc(result, want, equals) {
 		t.Errorf("scan(conf: %+v):\ngot:%+v\nwant:%+v", conf, result, want)
+	}
+}
+
+func TestScanFilesWithSamePrefix(t *testing.T) {
+	dir := t.TempDir()
+
+	conf := config.DedupeConfig{}
+	content1 := append(bytes.Repeat([]byte{'A'}, int(partialHashLimit)), bytes.Repeat([]byte{'B'}, int(partialHashLimit))...)
+	content2 := bytes.Repeat([]byte{'A'}, int(partialHashLimit)*2)
+
+	create(t, filepath.Join(dir, "file1"), content1)
+	create(t, filepath.Join(dir, "file2"), content2)
+
+	duplicates, errs := scan(dir, conf)
+
+	if len(errs) > 0 {
+		t.Fatalf("got %d unexpected errors: %+v", len(errs), errs)
+	}
+
+	if len(duplicates) != 0 {
+		t.Fatalf("expected no duplicate files, got: %v", duplicates)
 	}
 }
 

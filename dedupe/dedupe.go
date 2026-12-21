@@ -2,11 +2,11 @@ package dedupe
 
 import (
 	"crypto/sha256"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,6 +25,12 @@ type fileError struct {
 	err      error
 }
 
+func (e fileError) Error() string {
+	return fmt.Sprintf("%s: %s", e.fileName, e.err)
+}
+
+const partialHashLimit int64 = 16 * 1024
+
 func Run(conf config.DedupeConfig, args []string) {
 	fs := flag.NewFlagSet("dedupe", flag.ExitOnError)
 
@@ -42,12 +48,30 @@ func Run(conf config.DedupeConfig, args []string) {
 		return
 	}
 
+	info, err := os.Stat(directory)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return
+	}
+	if !info.IsDir() {
+		fmt.Fprintf(os.Stderr, "%q is not a directory.\n", directory)
+		return
+	}
+	if _, ignored := conf.IgnoreDirectories[info.Name()]; ignored {
+		fmt.Fprintf(os.Stderr, "directory %q is ignored in config.\n", info.Name())
+		return
+	}
+
 	conf.MinSize = minSize
 
-	duplicates := scan(directory, conf)
+	duplicates, errs := scan(directory, conf)
+
+	for _, err := range errs {
+		fmt.Fprintln(os.Stderr, err)
+	}
 
 	if len(duplicates) < 1 {
-		fmt.Println("No duplicates found")
+		fmt.Println("No duplicates found.")
 		return
 	}
 
@@ -60,12 +84,13 @@ func choose(duplicates map[string][]file, root string) {
 	}
 
 	fields := make([]huh.Field, len(duplicates)+1)
-	selected := make([][]string, len(duplicates))
+	selected := make([][]file, len(duplicates))
+	groups := make([]*huh.Group, len(fields))
 	confirm := false
 
 	index := 0
 	for _, files := range duplicates {
-		options := make([]huh.Option[string], len(files))
+		options := make([]huh.Option[file], len(files))
 
 		for i, file := range files {
 			rel, err := filepath.Rel(root, file.path)
@@ -73,60 +98,113 @@ func choose(duplicates map[string][]file, root string) {
 				rel = file.path
 			}
 
-			options[i] = huh.NewOption(filepath.ToSlash(rel), file.path)
+			options[i] = huh.NewOption(filepath.ToSlash(rel), file)
 		}
 
-		field := huh.NewMultiSelect[string]().Options(options...).Title(fmt.Sprintf("%v each", formatFileSize(files[0].size))).Value(&selected[index]).Height(min(len(options)+1, 20))
+		field := huh.NewMultiSelect[file]().Options(options...).Title(fmt.Sprintf("%v each", formatFileSize(files[0].size))).Value(&selected[index]).Height(min(len(options)+1, 20))
 		fields[index] = field
 		index += 1
 	}
 
-	fields[len(fields)-1] = huh.NewConfirm().Title("Delete all the selected files?").Affirmative("Yes!").Negative("No.").Value(&confirm)
+	fields[len(fields)-1] = huh.NewConfirm().Title("Are you sure you want to delete these files?").Affirmative("Yes").Negative("No").Value(&confirm).
+		DescriptionFunc(
+			func() string {
+				count := 0
+				size := int64(0)
 
-	form := huh.NewForm(huh.NewGroup(fields...).Title("Select files to delete")).WithTheme(huh.ThemeFunc(huh.ThemeCatppuccin))
+				for _, list := range selected {
+					for _, file := range list {
+						count += 1
+						size += file.size
+					}
+				}
+
+				return fmt.Sprintf("%d files(%s total) are selected, deletion cannot be undone!", count, formatFileSize(size))
+			},
+			selected)
+
+	for i := 0; i < len(groups)-1; i++ {
+		groups[i] = huh.NewGroup(fields[i]).Title("Select files to delete")
+	}
+	groups[len(groups)-1] = huh.NewGroup(fields[len(fields)-1]).Title("Deleting selected files")
+
+	form := huh.NewForm(groups...).WithTheme(huh.ThemeFunc(huh.ThemeCatppuccin))
 
 	err := form.Run()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "unexpected error: %v", err)
+		if !errors.Is(err, huh.ErrUserAborted) {
+			fmt.Fprintf(os.Stderr, "unexpected error(%T): %v\n", err, err)
+		}
+
+		return
 	}
 
 	if !confirm {
 		return
 	}
 
+	count := 0
+	size := int64(0)
+
 	for _, list := range selected {
-		for _, path := range list {
-			os.Remove(path)
+		for _, file := range list {
+			if os.Remove(file.path) == nil {
+				count += 1
+				size += file.size
+			}
 		}
 	}
+
+	fmt.Printf("%d files(%s total) were deleted.\n", count, formatFileSize(size))
 }
 
 // scan returns duplicate files from directory and its subdirectories, grouped by hash.
-func scan(directory string, conf config.DedupeConfig) map[string][]file {
+func scan(directory string, conf config.DedupeConfig) (duplicates map[string][]file, errors []fileError) {
 	filesBySize := make(map[int64][]file)
+	duplicates = make(map[string][]file)
 
-	files, _ := walkDirectory(directory, conf)
+	files, errs := walkDirectory(directory, conf)
+	errors = errs
+
 	for _, file := range files {
 		filesBySize[file.size] = append(filesBySize[file.size], file)
 	}
 
-	duplicates := make(map[string][]file)
+	addDupe := func(groups map[string][]file) {
+		for hash, group := range groups {
+			if len(group) > 1 {
+				duplicates[hash] = group
+			}
+		}
+	}
 
-	for _, files := range filesBySize {
+	for size, files := range filesBySize {
 		if len(files) < 2 {
 			continue
 		}
 
-		filesByHash := byHash(filesBySize, 16384)
-
-		if len(filesByHash) > 0 {
-			filesByHash = byHash(filesByHash, 0)
+		if size <= partialHashLimit {
+			dupes, errs := groupByHash(files, 0)
+			errors = append(errors, errs...)
+			addDupe(dupes)
+			continue
 		}
 
-		maps.Copy(duplicates, filesByHash)
+		partialHash, errs := groupByHash(files, partialHashLimit)
+		errors = append(errors, errs...)
+
+		for _, files := range partialHash {
+			if len(files) < 2 {
+				continue
+			}
+
+			dupes, errs := groupByHash(files, 0)
+			errors = append(errors, errs...)
+			addDupe(dupes)
+		}
 	}
 
-	return duplicates
+	return duplicates, errors
 }
 
 // walkDirectory returns regular files and errors found while walking the given directory.
@@ -170,26 +248,21 @@ func walkDirectory(directory string, conf config.DedupeConfig) (files []file, er
 	return files, errs
 }
 
-// byHash returns the files grouped by hash
-func byHash[T comparable](fileGroups map[T][]file, limit int64) map[string][]file {
-	result := make(map[string][]file)
+// groupByHash returns the files grouped by hash
+func groupByHash(files []file, limit int64) (result map[string][]file, errs []fileError) {
+	result = make(map[string][]file)
 
-	for _, files := range fileGroups {
-		if len(files) < 2 {
+	for _, file := range files {
+		hash, err := hashFile(file, limit)
+		if err != nil {
+			errs = append(errs, fileError{fileName: file.path, err: err})
 			continue
 		}
 
-		for _, f := range files {
-			hash, err := hashFile(f, limit)
-			if err != nil {
-				continue
-			}
-
-			result[hash] = append(result[hash], f)
-		}
+		result[hash] = append(result[hash], file)
 	}
 
-	return result
+	return result, errs
 }
 
 // hashFile returns hash of the file's contents.

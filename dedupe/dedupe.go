@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"charm.land/huh/v2"
@@ -23,6 +24,12 @@ type file struct {
 type fileError struct {
 	fileName string
 	err      error
+}
+
+type hashResult struct {
+	file file
+	err  error
+	hash string
 }
 
 func (e fileError) Error() string {
@@ -160,47 +167,66 @@ func choose(duplicates map[string][]file, root string) {
 
 // scan returns duplicate files from directory and its subdirectories, grouped by hash.
 func scan(directory string, conf config.DedupeConfig) (duplicates map[string][]file, errors []fileError) {
-	filesBySize := make(map[int64][]file)
 	duplicates = make(map[string][]file)
 
 	files, errs := walkDirectory(directory, conf)
 	errors = errs
 
+	filesBySize := make(map[int64][]file)
 	for _, file := range files {
 		filesBySize[file.size] = append(filesBySize[file.size], file)
 	}
 
-	addDupe := func(groups map[string][]file) {
-		for hash, group := range groups {
-			if len(group) > 1 {
-				duplicates[hash] = group
-			}
+	sameSizeFiles := make([]file, 0)
+	for _, files := range filesBySize {
+		if len(files) > 1 {
+			sameSizeFiles = append(sameSizeFiles, files...)
 		}
 	}
 
-	for size, files := range filesBySize {
-		if len(files) < 2 {
+	type sizeHash struct {
+		size int64
+		hash string
+	}
+
+	hashResults := hashFiles(sameSizeFiles, partialHashLimit)
+	partialHashed := make(map[sizeHash][]file)
+
+	for _, result := range hashResults {
+		if result.err != nil {
+			errors = append(errors, fileError{fileName: result.file.path, err: result.err})
 			continue
 		}
 
-		if size <= partialHashLimit {
-			dupes, errs := groupByHash(files, 0)
-			errors = append(errors, errs...)
-			addDupe(dupes)
+		key := sizeHash{size: result.file.size, hash: result.hash}
+		partialHashed[key] = append(partialHashed[key], result.file)
+	}
+
+	toHash := make([]file, 0)
+	for key, files := range partialHashed {
+		if key.size <= partialHashLimit {
+			duplicates[key.hash] = files
 			continue
 		}
 
-		partialHash, errs := groupByHash(files, partialHashLimit)
-		errors = append(errors, errs...)
+		toHash = append(toHash, files...)
+	}
 
-		for _, files := range partialHash {
-			if len(files) < 2 {
-				continue
-			}
+	hashResults = hashFiles(toHash, 0)
+	fullHashed := make(map[string][]file)
 
-			dupes, errs := groupByHash(files, 0)
-			errors = append(errors, errs...)
-			addDupe(dupes)
+	for _, result := range hashResults {
+		if result.err != nil {
+			errors = append(errors, fileError{fileName: result.file.path, err: result.err})
+			continue
+		}
+
+		fullHashed[result.hash] = append(fullHashed[result.hash], result.file)
+	}
+
+	for hash, files := range fullHashed {
+		if len(files) > 1 {
+			duplicates[hash] = files
 		}
 	}
 
@@ -248,21 +274,27 @@ func walkDirectory(directory string, conf config.DedupeConfig) (files []file, er
 	return files, errs
 }
 
-// groupByHash returns the files grouped by hash
-func groupByHash(files []file, limit int64) (result map[string][]file, errs []fileError) {
-	result = make(map[string][]file)
+// hashFiles hashes the given files concurrently
+func hashFiles(files []file, limit int64) []hashResult {
+	output := make([]hashResult, 0, len(files))
+	resultsChan := make(chan hashResult, len(files))
+	queue := make(chan struct{}, runtime.NumCPU())
 
 	for _, file := range files {
-		hash, err := hashFile(file, limit)
-		if err != nil {
-			errs = append(errs, fileError{fileName: file.path, err: err})
-			continue
-		}
+		go func() {
+			queue <- struct{}{}
+			defer func() { <-queue }()
 
-		result[hash] = append(result[hash], file)
+			hash, err := hashFile(file, limit)
+			resultsChan <- hashResult{file: file, err: err, hash: hash}
+		}()
 	}
 
-	return result, errs
+	for range len(files) {
+		output = append(output, <-resultsChan)
+	}
+
+	return output
 }
 
 // hashFile returns hash of the file's contents.

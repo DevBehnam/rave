@@ -204,6 +204,10 @@ func scan(directory string, conf config.DedupeConfig) (duplicates map[string][]f
 
 	toHash := make([]file, 0)
 	for key, files := range partialHashed {
+		if len(files) < 2 {
+			continue
+		}
+
 		if key.size <= partialHashLimit {
 			duplicates[key.hash] = files
 			continue
